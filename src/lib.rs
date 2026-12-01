@@ -7,14 +7,23 @@
 //!
 //! ## Pid numbering (the Batch 12 exchange must survive)
 //!
-//! Boot order is idle 0, worker 1, **init 2**. Init spawns the
-//! shell FIRST and hello second, so the shell keeps pid 3 and
-//! hello takes pid 4: hello's one IPC message goes to pid 3
-//! (its hardcoded `SHELL_PID`), and the Batch 12 exchange
-//! (`hello: sent 16 bytes to pid 3`, `ipc: hello from pid 4`)
-//! works exactly as before, with hello's message now carrying its
-//! real pid. Spawning hello first would put hello at 3 and the
-//! shell at 4, and hello would message its own mailbox.
+//! Boot order on x86 is idle 0, worker 1, **init 2**. On riscv64
+//! (Phase 4) the kernel runs two workers, so it is idle 0,
+//! worker-a 1, worker-b 2, **init 3**. Either way init spawns the
+//! shell FIRST and hello second, so the shell takes the pid hello
+//! sends its IPC message to (3 on x86, 4 on riscv64 — hello's
+//! hardcoded `SHELL_PID` is cfg-gated to match) and hello takes
+//! the next one (4 on x86, 5 on riscv64): the Batch 12 exchange
+//! (`hello: sent 16 bytes to pid 3`, `ipc: hello from pid 4` on
+//! x86; `... to pid 4`, `ipc: hello from pid 5` on riscv64) works
+//! exactly as before, with hello's message now carrying its real
+//! pid. Spawning hello first would put hello at the shell's pid
+//! and hello would message its own mailbox.
+//!
+//! Nothing in this crate pins the numbers: the service table is
+//! order-only, and the pids are recorded from the `spawn` results
+//! — only hello's `SHELL_PID` and this documentation know the
+//! boot order.
 //!
 //! ## Supervision: kernel exit notifications, not `wait`
 //!
@@ -91,7 +100,8 @@ impl Service {
 
 /// The static service table, in spawn order: the shell FIRST, then
 /// hello — the order is load-bearing (see the module docs: hello
-/// sends its IPC message to pid 3, so the shell must take pid 3).
+/// sends its IPC message to the shell's pid, so the shell must
+/// take that pid — 3 on x86, 4 on riscv64).
 pub fn services() -> [Service; 2] {
     [Service::new("sh"), Service::new("hello")]
 }

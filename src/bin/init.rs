@@ -8,10 +8,17 @@
 //! and hands it to [`rustos_libc::start`], which installs the heap
 //! and runs [`rustos_init::main`].
 //!
+//! On riscv64 (Phase 4 of the RISC-V port) the entry is the same
+//! shape, one arch over: the kernel enters in U-mode through an
+//! `sret` frame, `sp` points at the [`StartInfo`], and the riscv
+//! `_start` below reads it from `[sp]`.
+//!
 //! Entry stack alignment: the kernel sets the initial user `RSP`
 //! to `INIT_STACK_TOP - 24`, i.e. 8 mod 16 — the System V entry
 //! alignment — with the 16-byte [`StartInfo`] at `[rsp]` and 8
-//! bytes of slack above it.
+//! bytes of slack above it. On riscv64 the kernel sets the initial
+//! user `sp` to the init slot's stack top minus 16 (0x833ffff0),
+//! i.e. 16-aligned with the 16-byte [`StartInfo`] at `[sp]`.
 //!
 //! `_start` MUST be naked (see below): a plain Rust function is
 //! NOT a correct `_start` here, however right the alignment looks.
@@ -57,6 +64,7 @@ use rustos_libc::{default_backend, Syscalls};
 /// entry expects it (8 mod 16). `start` never returns (it exits
 /// through the `exit` syscall when `main` returns), so no return
 /// address is needed.
+#[cfg(target_arch = "x86_64")]
 #[unsafe(naked)]
 #[no_mangle]
 pub unsafe extern "C" fn _start() -> ! {
@@ -65,6 +73,35 @@ pub unsafe extern "C" fn _start() -> ! {
         "mov rsi, [rsp + 8]",
         "lea rdx, [rip + {main}]",
         "jmp {start}",
+        main = sym rustos_init::main,
+        start = sym rustos_libc::start,
+    );
+}
+
+/// Program entry point, entered in U-mode by the kernel's `sret`
+/// frame (Phase 4 of the RISC-V port). Same shape as the x86
+/// `_start`, one arch over: `sp` points at the [`StartInfo`],
+/// `a0` = heap base, `a1` = heap size, `a2` = `main`, and `tail`
+/// jumps to [`rustos_libc::start`] — which on riscv64 defaults to
+/// the `EcallBackend`. The kernel sets the initial user `sp` to
+/// the init slot's stack top minus 16 (0x833ffff0), i.e. 16-aligned
+/// with the 16-byte [`StartInfo`] at `[sp]`.
+///
+/// # Safety
+///
+/// The kernel — and only the kernel — may call this: it must be
+/// entered in U-mode with `sp` pointing at a valid [`StartInfo`].
+/// Any other entry reads garbage as the heap region and corrupts
+/// memory. The function never returns.
+#[cfg(target_arch = "riscv64")]
+#[unsafe(naked)]
+#[no_mangle]
+pub unsafe extern "C" fn _start() -> ! {
+    core::arch::naked_asm!(
+        "ld a0, 0(sp)",
+        "ld a1, 8(sp)",
+        "la a2, {main}",
+        "tail {start}",
         main = sym rustos_init::main,
         start = sym rustos_libc::start,
     );

@@ -13,3 +13,11 @@ target = "x86_64-unknown-none"
 # segments verbatim at their linked vaddrs, with no dynamic loader
 # to apply relocations or add a load base.
 rustflags = ["-C", "link-arg=-Tlinker.ld", "-C", "link-arg=-no-pie"]
+
+[target.riscv64gc-unknown-none-elf]
+# Phase 4 of the RISC-V port: the same flags, one arch over —
+# linker-riscv.ld links at the riscv user code base (0x83000000).
+# The orchestrator builds this target explicitly
+# (`cargo build --target riscv64gc-unknown-none-elf`); the
+# default build target above stays x86_64-unknown-none.
+rustflags = ["-C", "link-arg=-Tlinker-riscv.ld", "-C", "link-arg=-no-pie"]
