@@ -99,11 +99,19 @@ impl Service {
 }
 
 /// The static service table, in spawn order: the shell FIRST, then
-/// hello — the order is load-bearing (see the module docs: hello
-/// sends its IPC message to the shell's pid, so the shell must
-/// take that pid — 3 on x86, 4 on riscv64).
-pub fn services() -> [Service; 2] {
-    [Service::new("sh"), Service::new("hello")]
+/// hello, then the compositor, then the terminal LAST — the order is
+/// load-bearing (see the module docs: hello sends its IPC message
+/// to the shell's pid, so the shell must take that pid — 3 on x86,
+/// 4 on riscv64 — and the compositor and terminal go last so they
+/// do not shift the shell's or hello's pids: on riscv64 init is 3,
+/// sh 4, hello 5, compositor 6, terminal 7).
+pub fn services() -> [Service; 4] {
+    [
+        Service::new("sh"),
+        Service::new("hello"),
+        Service::new("compositor"),
+        Service::new("terminal"),
+    ]
 }
 
 /// Spawn every service in table order, recording each pid.
@@ -225,24 +233,45 @@ mod tests {
         let mut svcs = services();
         spawn_all(&mut sys, &mut svcs);
         drop(sys);
-        // Order is the contract: sh first so it takes pid 3.
+        // Order is the contract: sh first so it takes pid 3,
+        // hello second, the compositor third, the terminal last
+        // (Desktop Phase 3 — it must not shift the shell's,
+        // hello's, or compositor's pids).
         assert_eq!(
             mock.spawns,
             vec![
                 (b"sh".to_vec(), vec![b"sh".to_vec()]),
                 (b"hello".to_vec(), vec![b"hello".to_vec()]),
+                (b"compositor".to_vec(), vec![b"compositor".to_vec()]),
+                (b"terminal".to_vec(), vec![b"terminal".to_vec()]),
             ]
         );
         assert_eq!(svcs[0].pid, Some(4096));
         assert_eq!(svcs[1].pid, Some(4096));
+        assert_eq!(svcs[2].pid, Some(4096));
+        assert_eq!(svcs[3].pid, Some(4096));
         let out = String::from_utf8_lossy(&mock.output);
         assert!(out.contains("init: starting sh"), "output: {out}");
         assert!(out.contains("init: sh pid 4096"), "output: {out}");
         assert!(out.contains("init: starting hello"), "output: {out}");
         assert!(out.contains("init: hello pid 4096"), "output: {out}");
-        // And sh's line precedes hello's in the log.
+        assert!(out.contains("init: starting compositor"), "output: {out}");
+        assert!(out.contains("init: compositor pid 4096"), "output: {out}");
+        assert!(out.contains("init: starting terminal"), "output: {out}");
+        assert!(out.contains("init: terminal pid 4096"), "output: {out}");
+        // And sh's line precedes hello's in the log, hello's
+        // precedes the compositor's, and the compositor's
+        // precedes the terminal's.
         assert!(
             out.find("init: starting sh").unwrap() < out.find("init: starting hello").unwrap()
+        );
+        assert!(
+            out.find("init: starting hello").unwrap()
+                < out.find("init: starting compositor").unwrap()
+        );
+        assert!(
+            out.find("init: starting compositor").unwrap()
+                < out.find("init: starting terminal").unwrap()
         );
     }
 
@@ -282,11 +311,15 @@ mod tests {
     }
 
     /// Services with known pids, as `run` would have them after
-    /// `spawn_all`: sh 3, hello 4 (the boot numbering).
-    fn booted_services() -> [Service; 2] {
+    /// `spawn_all`: sh 3, hello 4, compositor 5, terminal 6 (the
+    /// x86 boot numbering; on riscv64 init is 3, so sh 4, hello 5,
+    /// compositor 6, terminal 7).
+    fn booted_services() -> [Service; 4] {
         let mut svcs = services();
         svcs[0].pid = Some(3);
         svcs[1].pid = Some(4);
+        svcs[2].pid = Some(5);
+        svcs[3].pid = Some(6);
         svcs
     }
 
